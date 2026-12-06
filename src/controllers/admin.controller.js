@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { Readable } from "node:stream";
 import { PROPERTY_TYPES, STATUSES } from "../lib/constants.js";
 import { asyncHandler, fail, ok } from "../lib/http.js";
 import { storage } from "../lib/storage/index.js";
@@ -466,13 +467,58 @@ export const getInquiryImage = asyncHandler(async (req, res) => {
   );
   if (!image) return fail(res, 404, "NOT_FOUND", "Image not found.");
 
-  // Remote driver: hand the admin a short-lived signed URL (never a public one).
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+
+  // Proxy private assets so the browser only needs to authenticate against the
+  // API origin; remote storage never receives a public browser request.
   if (storage.driver === "cloudinary" && typeof storage.signedUrl === "function") {
     const url = storage.signedUrl(image.key, {
       expiresInSeconds: 60,
       format: image.format,
     });
-    return res.redirect(302, url);
+    let remote;
+    try {
+      remote = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    } catch (error) {
+      console.error("[storage] private image fetch failed", error.name);
+      return fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
+    }
+
+    if (!remote.ok || !remote.body) {
+      console.error(
+        "[storage] private image fetch failed",
+        `upstream status ${remote.status}`,
+      );
+      return fail(
+        res,
+        remote.status === 404 ? 404 : 502,
+        remote.status === 404 ? "NOT_FOUND" : "IMAGE_UNAVAILABLE",
+        remote.status === 404 ? "Image not found." : "The image could not be read.",
+      );
+    }
+
+    const contentType = remote.headers.get("content-type")?.split(";")[0];
+    if (!contentType?.startsWith("image/")) {
+      console.error("[storage] private image fetch returned a non-image response");
+      return fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
+    }
+
+    res.setHeader("Content-Type", contentType);
+    const contentLength = remote.headers.get("content-length");
+    if (contentLength && /^\d+$/.test(contentLength)) {
+      res.setHeader("Content-Length", contentLength);
+    }
+
+    const stream = Readable.fromWeb(remote.body);
+    stream.on("error", (error) => {
+      if (res.headersSent) {
+        res.destroy(error);
+        return;
+      }
+      fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
+    });
+    return stream.pipe(res);
   }
 
   let opened;
@@ -486,7 +532,6 @@ export const getInquiryImage = asyncHandler(async (req, res) => {
   }
 
   res.setHeader("Content-Type", opened.contentType);
-  res.setHeader("Cache-Control", "private, no-store");
 
   opened.stream.on("error", (error) => {
     if (res.headersSent) {
