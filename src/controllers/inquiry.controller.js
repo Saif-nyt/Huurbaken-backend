@@ -1,0 +1,55 @@
+import { asyncHandler, ok } from "../lib/http.js";
+import { generateReference } from "../lib/reference.js";
+import Enquiry from "../models/Enquiry.js";
+
+export const createInquiry = asyncHandler(async (req, res) => {
+  const data = req.validated;
+
+  // Honeypot: respond as if accepted, but persist nothing.
+  if (data.honeypot && data.honeypot.trim() !== "") {
+    return ok(res, { reference: generateReference() }, 201);
+  }
+
+  const payload = {
+    reference: generateReference(),
+    propertyType: data.propertyType,
+    address: data.address,
+    postalCode: data.postalCode,
+    city: data.city,
+    country: data.country,
+    units: data.units,
+    livingArea: data.livingArea,
+    plotArea: data.plotArea,
+    constructionYear: data.constructionYear,
+    occupancy: data.occupancy,
+    condition: data.condition,
+    timeframe: data.timeframe,
+    priceExpectation: data.priceExpectation,
+    message: data.message,
+    firstName: data.firstName,
+    lastName: data.lastName,
+    email: data.email,
+    phone: data.phone,
+    contactMethod: data.contactMethod,
+    privacyAccepted: data.privacyAccepted,
+    language: data.language,
+    status: "new",
+  };
+
+  let enquiry = null;
+  for (let attempt = 0; attempt < 3 && !enquiry; attempt += 1) {
+    try {
+      enquiry = await Enquiry.create(payload);
+    } catch (error) {
+      const duplicate = error?.code === 11000;
+      if (duplicate && attempt < 2) {
+        payload.reference = generateReference();
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  // Only the public reference is returned; never the Mongo id.
+  return ok(res, { reference: enquiry.reference }, 201);
+});

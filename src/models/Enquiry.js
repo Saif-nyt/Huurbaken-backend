@@ -1,0 +1,90 @@
+import mongoose from "mongoose";
+import {
+  CONDITIONS,
+  CONTACT_METHODS,
+  LANGUAGES,
+  OCCUPANCIES,
+  PROPERTY_TYPES,
+  STATUSES,
+  TIMEFRAMES,
+} from "../lib/constants.js";
+
+const noteSchema = new mongoose.Schema(
+  {
+    text: { type: String, required: true, trim: true, maxlength: 1000 },
+    authorEmail: { type: String, trim: true, maxlength: 200 },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
+const enquirySchema = new mongoose.Schema(
+  {
+    reference: { type: String, required: true, unique: true },
+    propertyType: {
+      type: String,
+      required: true,
+      enum: PROPERTY_TYPES,
+      index: true,
+    },
+    address: { type: String, required: true, trim: true, maxlength: 200 },
+    postalCode: { type: String, required: true, trim: true, maxlength: 10 },
+    city: { type: String, required: true, trim: true, maxlength: 120, index: true },
+    country: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 120,
+      default: "Deutschland",
+    },
+
+    units: { type: Number, min: 0, max: 2000 },
+    livingArea: { type: Number, min: 0 },
+    plotArea: { type: Number, min: 0 },
+    constructionYear: { type: Number, min: 1500, max: 2100 },
+    occupancy: { type: String, required: true, enum: OCCUPANCIES },
+    condition: { type: String, required: true, enum: CONDITIONS },
+    timeframe: { type: String, enum: TIMEFRAMES },
+    priceExpectation: { type: Number, min: 0 },
+    message: { type: String, trim: true, maxlength: 2000 },
+
+    firstName: { type: String, required: true, trim: true, maxlength: 80, index: true },
+    lastName: { type: String, required: true, trim: true, maxlength: 80, index: true },
+    email: {
+      type: String,
+      required: true,
+      trim: true,
+      lowercase: true,
+      maxlength: 200,
+      index: true,
+    },
+    phone: { type: String, required: true, trim: true, maxlength: 40 },
+    contactMethod: { type: String, enum: CONTACT_METHODS },
+    privacyAccepted: { type: Boolean, required: true },
+
+    language: { type: String, required: true, enum: LANGUAGES, default: "de" },
+    status: {
+      type: String,
+      required: true,
+      enum: STATUSES,
+      default: "new",
+      index: true,
+    },
+    notes: { type: [noteSchema], default: [] },
+  },
+  { timestamps: true },
+);
+
+// Common admin list/filter access patterns.
+enquirySchema.index({ createdAt: -1 });
+enquirySchema.index({ status: 1, createdAt: -1 });
+
+enquirySchema.set("toJSON", {
+  virtuals: true,
+  transform: (_doc, result) => {
+    delete result.__v;
+    return result;
+  },
+});
+
+export default mongoose.models.Enquiry || mongoose.model("Enquiry", enquirySchema);
