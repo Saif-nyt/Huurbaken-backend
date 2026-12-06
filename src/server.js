@@ -6,7 +6,7 @@ async function start() {
 
   // Import the app after the database is ready so Better Auth creates its
   // adapter (and indexes) against a live connection.
-  const { createApp } = await import("./app.js");
+  const { createApp } = await import("./app-factory.js");
   const app = createApp();
 
   const server = app.listen(env.port, () => {
