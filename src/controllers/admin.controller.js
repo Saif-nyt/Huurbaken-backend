@@ -107,6 +107,87 @@ export const listInquiries = asyncHandler(async (req, res) => {
   });
 });
 
+const CSV_COLUMNS = [
+  ["Reference", "reference"],
+  ["Status", "status"],
+  ["Property type", "propertyType"],
+  ["Address", "address"],
+  ["Postal code", "postalCode"],
+  ["City", "city"],
+  ["Federal state", "federalState"],
+  ["Country", "country"],
+  ["Units", "units"],
+  ["Living area", "livingArea"],
+  ["Plot area", "plotArea"],
+  ["Year built", "constructionYear"],
+  ["Occupancy", "occupancy"],
+  ["Condition", "condition"],
+  ["Tenant information", "tenantInfo"],
+  ["Timeframe", "timeframe"],
+  ["Price expectation", "priceExpectation"],
+  ["Message", "message"],
+  ["First name", "firstName"],
+  ["Last name", "lastName"],
+  ["Email", "email"],
+  ["Phone", "phone"],
+  ["Contact method", "contactMethod"],
+  ["Language", "language"],
+  ["Photographs", "images"],
+  ["Submitted", "createdAt"],
+  ["Last updated", "updatedAt"],
+];
+
+function csvCell(value) {
+  if (value === null || value === undefined) return "";
+  const text =
+    value instanceof Date
+      ? value.toISOString()
+      : typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+// Streams a UTF-8 CSV of every enquiry (respecting the same filters as the
+// list view). BOM keeps Excel happy with German umlauts.
+export const exportInquiries = asyncHandler(async (req, res) => {
+  const { status, propertyType, q } = req.query;
+  const filter = {};
+  if (STATUSES.includes(status)) filter.status = status;
+  if (PROPERTY_TYPES.includes(propertyType)) filter.propertyType = propertyType;
+  if (typeof q === "string" && q.trim()) {
+    const pattern = new RegExp(escapeRegex(q.trim()), "i");
+    filter.$or = [
+      { reference: pattern },
+      { firstName: pattern },
+      { lastName: pattern },
+      { email: pattern },
+      { city: pattern },
+      { address: pattern },
+    ];
+  }
+
+  const docs = await Enquiry.find(filter).sort({ createdAt: -1 }).lean();
+
+  const lines = [CSV_COLUMNS.map(([label]) => csvCell(label)).join(",")];
+  for (const doc of docs) {
+    lines.push(
+      CSV_COLUMNS.map(([, key]) => {
+        if (key === "images") return csvCell(doc.images?.length ?? 0);
+        return csvCell(doc[key]);
+      }).join(","),
+    );
+  }
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="huurbaken-enquiries-${stamp}.csv"`,
+  );
+  res.send(`\uFEFF${lines.join("\r\n")}`);
+});
+
 export const getInquiry = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
@@ -135,6 +216,7 @@ export const updateInquiry = asyncHandler(async (req, res) => {
     update.$push = {
       notes: {
         text: data.note,
+        kind: "note",
         authorEmail: req.admin?.email,
         createdAt: new Date(),
       },
@@ -161,25 +243,33 @@ export const updateStatus = asyncHandler(async (req, res) => {
   }
 
   const { status, note } = req.validated;
-  const update = { $set: { status } };
-  if (note) {
-    update.$push = {
-      notes: {
-        text: note,
-        authorEmail: req.admin?.email,
-        createdAt: new Date(),
-      },
-    };
-  }
-
-  const doc = await Enquiry.findByIdAndUpdate(req.params.id, update, {
-    new: true,
-    runValidators: true,
-  }).lean();
-
+  const doc = await Enquiry.findById(req.params.id);
   if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
 
-  return ok(res, { inquiry: toDetail(doc) });
+  const previous = doc.status;
+  doc.status = status;
+
+  if (previous !== status) {
+    doc.notes.push({
+      text: `Status changed: ${previous} → ${status}`,
+      kind: "status",
+      authorEmail: req.admin?.email,
+      createdAt: new Date(),
+    });
+  }
+
+  if (note) {
+    doc.notes.push({
+      text: note,
+      kind: "note",
+      authorEmail: req.admin?.email,
+      createdAt: new Date(),
+    });
+  }
+
+  await doc.save();
+
+  return ok(res, { inquiry: toDetail(doc.toObject()) });
 });
 
 export const deleteInquiry = asyncHandler(async (req, res) => {

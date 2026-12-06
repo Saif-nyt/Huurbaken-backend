@@ -43,6 +43,7 @@ export const enquirySchema = z.object({
   address: z.string().trim().min(3).max(200),
   postalCode: z.string().trim().max(10).regex(POSTAL_REGEX, "Invalid postal code"),
   city: z.string().trim().min(2).max(120),
+  federalState: z.string().trim().max(120).optional(),
   country: z.string().trim().min(2).max(120),
 
   units: z.coerce.number().int().min(0).max(2000).optional(),
@@ -51,6 +52,7 @@ export const enquirySchema = z.object({
   constructionYear: z.coerce.number().int().min(1500).max(2100).optional(),
   occupancy: z.enum(OCCUPANCIES),
   condition: z.enum(CONDITIONS),
+  tenantInfo: z.string().trim().max(1000).optional(),
   timeframe: z.enum(TIMEFRAMES).optional(),
   priceExpectation: z.coerce.number().min(0).max(1_000_000_000_000).optional(),
   message: z.string().trim().max(2000).optional(),

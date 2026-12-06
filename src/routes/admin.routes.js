@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   deleteInquiry,
+  exportInquiries,
   getInquiry,
   getInquiryImage,
   getStats,
@@ -21,6 +22,7 @@ const router = Router();
 router.use(requireAdmin);
 
 router.get("/stats", getStats);
+router.get("/inquiries/export", exportInquiries);
 router.get("/inquiries", listInquiries);
 router.get("/inquiries/:id/images/:imageId", getInquiryImage);
 router.get("/inquiries/:id", getInquiry);

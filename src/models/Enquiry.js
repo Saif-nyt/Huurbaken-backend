@@ -9,9 +9,17 @@ import {
   TIMEFRAMES,
 } from "../lib/constants.js";
 
+// A note doubles as an activity entry. `kind: "status"` marks a system-written
+// status transition so the admin timeline can render it differently from a
+// human note, without needing a second collection.
 const noteSchema = new mongoose.Schema(
   {
     text: { type: String, required: true, trim: true, maxlength: 1000 },
+    kind: {
+      type: String,
+      enum: ["note", "status"],
+      default: "note",
+    },
     authorEmail: { type: String, trim: true, maxlength: 200 },
     createdAt: { type: Date, default: Date.now },
   },
@@ -45,6 +53,7 @@ const enquirySchema = new mongoose.Schema(
     address: { type: String, required: true, trim: true, maxlength: 200 },
     postalCode: { type: String, required: true, trim: true, maxlength: 10 },
     city: { type: String, required: true, trim: true, maxlength: 120, index: true },
+    federalState: { type: String, trim: true, maxlength: 120 },
     country: {
       type: String,
       required: true,
@@ -59,6 +68,7 @@ const enquirySchema = new mongoose.Schema(
     constructionYear: { type: Number, min: 1500, max: 2100 },
     occupancy: { type: String, required: true, enum: OCCUPANCIES },
     condition: { type: String, required: true, enum: CONDITIONS },
+    tenantInfo: { type: String, trim: true, maxlength: 1000 },
     timeframe: { type: String, enum: TIMEFRAMES },
     priceExpectation: { type: Number, min: 0 },
     message: { type: String, trim: true, maxlength: 2000 },
