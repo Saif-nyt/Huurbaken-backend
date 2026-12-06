@@ -1,6 +1,8 @@
+import express from "express";
 import { connectDatabase } from "./config/db.js";
 
 let appPromise;
+const app = express();
 
 async function getApp() {
   if (!appPromise) {
@@ -17,7 +19,13 @@ async function getApp() {
   return appPromise;
 }
 
-export default async function handler(req, res) {
-  const app = await getApp();
-  return app(req, res);
-}
+app.use(async (req, res, next) => {
+  try {
+    const backend = await getApp();
+    return backend(req, res, next);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+export default app;
