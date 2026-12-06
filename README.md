@@ -83,6 +83,7 @@ Better Auth session cookies.
 
 | Method | Path             | Notes                                          |
 | ------ | ---------------- | ---------------------------------------------- |
+| `GET`  | `/`              | API index (name, version, endpoint list)       |
 | `GET`  | `/api/health`    | Service + database status                      |
 | `POST` | `/api/inquiries` | Create a property enquiry (rate limited, honeypot) |
 | `POST` | `/api/contact`   | General contact message (rate limited)         |

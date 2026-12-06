@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
@@ -11,6 +12,8 @@ import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { adminLimiter, authLimiter } from "./middleware/rateLimit.js";
 import adminRoutes from "./routes/admin.routes.js";
 import publicRoutes from "./routes/public.routes.js";
+
+const { version } = createRequire(import.meta.url)("../package.json");
 
 export function createApp() {
   const app = express();
@@ -41,6 +44,29 @@ export function createApp() {
 
   app.use(express.json({ limit: "32kb" }));
   app.use(morgan(env.isProd ? "combined" : "dev"));
+
+  // Friendly root so opening the API origin in a browser is not a bare 404.
+  app.get("/", (_req, res) =>
+    ok(res, {
+      name: "Huurbaken API",
+      version,
+      status: "ok",
+      health: "/api/health",
+      endpoints: {
+        health: "GET /api/health",
+        public: ["POST /api/inquiries", "POST /api/contact"],
+        auth: "ALL /api/auth/*",
+        admin: [
+          "GET /api/admin/stats",
+          "GET /api/admin/inquiries",
+          "GET /api/admin/inquiries/:id",
+          "PATCH /api/admin/inquiries/:id/status",
+          "PATCH /api/admin/inquiries/:id",
+          "DELETE /api/admin/inquiries/:id",
+        ],
+      },
+    }),
+  );
 
   app.get("/api/health", (_req, res) =>
     ok(res, {

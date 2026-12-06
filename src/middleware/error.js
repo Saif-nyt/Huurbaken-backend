@@ -2,7 +2,12 @@ import { env } from "../config/env.js";
 import { fail } from "../lib/http.js";
 
 export function notFoundHandler(req, res) {
-  return fail(res, 404, "NOT_FOUND", "Resource not found.");
+  return fail(
+    res,
+    404,
+    "NOT_FOUND",
+    `No API route matches ${req.method} ${req.originalUrl}. See GET / for the available endpoints.`,
+  );
 }
 
 // Central error boundary. Internal details are logged, never returned.
