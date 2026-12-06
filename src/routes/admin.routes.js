@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   deleteInquiry,
   getInquiry,
+  getInquiryImage,
   getStats,
   listInquiries,
   updateInquiry,
@@ -21,6 +22,7 @@ router.use(requireAdmin);
 
 router.get("/stats", getStats);
 router.get("/inquiries", listInquiries);
+router.get("/inquiries/:id/images/:imageId", getInquiryImage);
 router.get("/inquiries/:id", getInquiry);
 router.patch("/inquiries/:id/status", validateBody(statusUpdateSchema), updateStatus);
 router.patch("/inquiries/:id", validateBody(adminUpdateSchema), updateInquiry);

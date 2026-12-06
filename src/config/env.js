@@ -16,6 +16,45 @@ const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:3000").replac
   "",
 );
 
+// --- Storage configuration -------------------------------------------------
+// `local` writes to disk and is only safe for development / single-host setups.
+// Production MUST use a remote driver (`cloudinary`) so uploads are private and
+// survive redeploys.
+const VALID_STORAGE_DRIVERS = ["local", "cloudinary"];
+const storageDriver = process.env.STORAGE_DRIVER || "local";
+
+if (!VALID_STORAGE_DRIVERS.includes(storageDriver)) {
+  throw new Error(
+    `Invalid STORAGE_DRIVER "${storageDriver}". Use one of: ${VALID_STORAGE_DRIVERS.join(", ")}.`,
+  );
+}
+
+if (process.env.NODE_ENV === "production" && storageDriver === "local") {
+  throw new Error(
+    "STORAGE_DRIVER=local is not allowed when NODE_ENV=production. Set STORAGE_DRIVER=cloudinary.",
+  );
+}
+
+const cloudinary = {
+  cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+  apiKey: process.env.CLOUDINARY_API_KEY,
+  apiSecret: process.env.CLOUDINARY_API_SECRET,
+};
+
+if (storageDriver === "cloudinary") {
+  const missingCloudinary = [
+    "CLOUDINARY_CLOUD_NAME",
+    "CLOUDINARY_API_KEY",
+    "CLOUDINARY_API_SECRET",
+  ].filter((key) => !process.env[key]);
+
+  if (missingCloudinary.length > 0) {
+    throw new Error(
+      `STORAGE_DRIVER=cloudinary requires: ${missingCloudinary.join(", ")}. See .env.example.`,
+    );
+  }
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || "development",
   isProd: process.env.NODE_ENV === "production",
@@ -25,4 +64,6 @@ export const env = {
   authSecret: process.env.BETTER_AUTH_SECRET,
   authUrl,
   frontendUrl,
+  storageDriver,
+  cloudinary,
 };

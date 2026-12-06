@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { PROPERTY_TYPES, STATUSES } from "../lib/constants.js";
 import { asyncHandler, fail, ok } from "../lib/http.js";
+import { storage } from "../lib/storage/index.js";
 import Enquiry from "../models/Enquiry.js";
 
 const DEFAULT_LIMIT = 20;
@@ -16,14 +17,29 @@ function toListItem(doc) {
     firstName: doc.firstName,
     lastName: doc.lastName,
     email: doc.email,
+    imageCount: doc.images?.length ?? 0,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
 }
 
 function toDetail(doc) {
-  const { _id, __v, ...rest } = doc;
-  return { id: _id.toString(), ...rest };
+  const { _id, __v, images, ...rest } = doc;
+  return {
+    id: _id.toString(),
+    ...rest,
+    // The storage key is deliberately never exposed to the client; admins must
+    // fetch bytes through the authenticated image endpoint using the image id.
+    images: (images ?? []).map((image) => ({
+      id: image._id?.toString() ?? image._id,
+      provider: image.provider,
+      format: image.format,
+      size: image.size,
+      originalName: image.originalName,
+      width: image.width,
+      height: image.height,
+    })),
+  };
 }
 
 function escapeRegex(value) {
@@ -172,8 +188,27 @@ export const deleteInquiry = asyncHandler(async (req, res) => {
   }
 
   if (req.query.hard === "true") {
-    const doc = await Enquiry.findByIdAndDelete(req.params.id).lean();
+    const doc = await Enquiry.findById(req.params.id).lean();
     if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
+
+    await Enquiry.findByIdAndDelete(req.params.id);
+
+    // Best-effort removal of the private files; a storage hiccup must not fail
+    // the admin request.
+    const images = Array.isArray(doc.images) ? doc.images : [];
+    const results = await Promise.allSettled(
+      images.map((image) => storage.remove(image.key)),
+    );
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        console.error(
+          "[storage] failed to delete image",
+          images[index]?.key,
+          result.reason?.message ?? result.reason,
+        );
+      }
+    });
+
     return ok(res, { id: req.params.id, deleted: true });
   }
 
@@ -186,4 +221,52 @@ export const deleteInquiry = asyncHandler(async (req, res) => {
   if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
 
   return ok(res, { id: req.params.id, archived: true });
+});
+
+export const getInquiryImage = asyncHandler(async (req, res) => {
+  const { id, imageId } = req.params;
+
+  if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(imageId)) {
+    return fail(res, 404, "NOT_FOUND", "Image not found.");
+  }
+
+  const doc = await Enquiry.findById(id).lean();
+  if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
+
+  const image = (doc.images ?? []).find(
+    (item) => item._id && item._id.toString() === imageId,
+  );
+  if (!image) return fail(res, 404, "NOT_FOUND", "Image not found.");
+
+  // Remote driver: hand the admin a short-lived signed URL (never a public one).
+  if (storage.driver === "cloudinary" && typeof storage.signedUrl === "function") {
+    const url = storage.signedUrl(image.key, {
+      expiresInSeconds: 60,
+      format: image.format,
+    });
+    return res.redirect(302, url);
+  }
+
+  let opened;
+  try {
+    opened = await storage.open(image.key, image);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return fail(res, 404, "NOT_FOUND", "Image not found.");
+    }
+    throw error;
+  }
+
+  res.setHeader("Content-Type", opened.contentType);
+  res.setHeader("Cache-Control", "private, no-store");
+
+  opened.stream.on("error", (error) => {
+    if (res.headersSent) {
+      res.destroy(error);
+      return;
+    }
+    fail(res, 500, "SERVER_ERROR", "The image could not be read.");
+  });
+
+  opened.stream.pipe(res);
 });

@@ -19,7 +19,8 @@ src/
   config/       env loading + database connection
   controllers/  request handlers
   lib/          auth instance, http helpers, constants, reference generator
-  middleware/   auth, validation, rate limiting, error handling
+  lib/storage/  private upload storage (local + cloudinary drivers)
+  middleware/   auth, validation, upload, rate limiting, error handling
   models/       Mongoose models (Enquiry, ContactMessage)
   routes/       public and admin routers
   validators/   Zod schemas
@@ -27,6 +28,8 @@ src/
   server.js     entrypoint (connect DB, then start)
 scripts/
   seed-admin.js create/promote the first administrator
+storage/
+  private/      local-driver uploads (git-ignored, dev only)
 ```
 
 ## Setup
@@ -51,6 +54,25 @@ npm run dev            # http://localhost:4000
 | `ADMIN_EMAIL`        | Used only by `npm run seed:admin`                   |
 | `ADMIN_PASSWORD`     | Used only by `npm run seed:admin` (min 10 chars)    |
 | `ADMIN_NAME`         | Display name for the seeded administrator           |
+| `STORAGE_DRIVER`     | `local` (default dev) or `cloudinary` (production)  |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name (required for `cloudinary`) |
+| `CLOUDINARY_API_KEY` | Cloudinary API key (required for `cloudinary`)      |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret (required for `cloudinary`) |
+
+### Image storage
+
+Enquiry images are stored privately; MongoDB only ever holds their metadata and
+a server-side storage key, never the bytes.
+
+- `STORAGE_DRIVER=local` (development default) writes uploads to
+  `storage/private/` and serves them only through authenticated API routes.
+  Starting the server with `NODE_ENV=production` and `STORAGE_DRIVER=local`
+  **aborts startup** — production must use a remote driver.
+- `STORAGE_DRIVER=cloudinary` uploads each image as a Cloudinary **private**
+  resource (`type: "private"`). Reads are proxied as 302 redirects to a
+  short-lived (~60s) signed URL. Requires `CLOUDINARY_CLOUD_NAME`,
+  `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`; the server refuses to start
+  without them.
 
 ## Create the first administrator
 
@@ -97,6 +119,15 @@ discarded. The response returns only the public `reference`:
 { "data": { "reference": "HB-2612-D1A1755E" } }
 ```
 
+It accepts either `application/json` (no images) or `multipart/form-data` with
+up to **5** files under the field name **`images`**. Each file must be a real
+JPEG, PNG or WebP (verified from magic bytes, not the filename or declared
+mimetype), at most **10 MB**, and the text fields are validated exactly as in
+the JSON flow (with `privacyAccepted` sent as `"true"` or `"on"`). Invalid
+fields or files are rejected with `422`/`413` before anything is stored. If the
+honeypot is filled the request still returns `201` with a reference, but no
+enquiry and no files are kept.
+
 ### Admin (require an authenticated `admin` session)
 
 | Method   | Path                               | Notes                          |
@@ -104,6 +135,7 @@ discarded. The response returns only the public `reference`:
 | `GET`    | `/api/admin/stats`                 | Dashboard totals + recent      |
 | `GET`    | `/api/admin/inquiries`             | Paginated list (`page`, `limit`, `status`, `propertyType`, `q`, `sort`) |
 | `GET`    | `/api/admin/inquiries/:id`         | Single enquiry                 |
+| `GET`    | `/api/admin/inquiries/:id/images/:imageId` | Stream/redirect one private image (admin session required) |
 | `PATCH`  | `/api/admin/inquiries/:id`         | Update permitted fields + note |
 | `PATCH`  | `/api/admin/inquiries/:id/status`  | Update status (+ optional note) |
 | `DELETE` | `/api/admin/inquiries/:id`         | Archive (default) or `?hard=true` |
@@ -111,8 +143,11 @@ discarded. The response returns only the public `reference`:
 ## Data model
 
 `Enquiry` stores the property details, seller contact data, submission language,
-first-contact status (default `new`), an array of internal notes, and
-`createdAt`/`updatedAt` timestamps. Statuses: `new`, `under_review`, `contacted`,
+first-contact status (default `new`), an array of internal notes, an array of
+`images` (provider, storage key, format, size, original name, optional
+width/height), and `createdAt`/`updatedAt` timestamps. The storage key is never
+returned by the API; admins read bytes through the authenticated image
+endpoint. Statuses: `new`, `under_review`, `contacted`,
 `viewing_scheduled`, `offer_prepared`, `negotiation`, `purchased`, `rejected`,
 `archived`. Indexes are created on startup for reference, status, city, email,
 name and date fields. Better Auth manages the `user`, `session`, `account` and
@@ -123,6 +158,12 @@ name and date fields. Better Auth manages the `user`, `session`, `account` and
 - Every admin route verifies the session and the `admin` role server-side.
 - Zod validation + explicit field whitelisting prevent mass assignment.
 - Helmet, CORS (single trusted origin, credentials), JSON body size limit.
+- Uploads are content-sniffed (`file-type`) and restricted to JPEG/PNG/WebP,
+  ≤10 MB, ≤5 files; filenames and declared mimetypes are ignored.
+- Stored images are private: they are only readable through the admin-only
+  delivery endpoint (local stream with `Cache-Control: private, no-store`, or a
+  short-lived signed Cloudinary URL). Storage keys never leave the server.
+- Hard-deleting an enquiry also removes its stored files.
 - Rate limiting on enquiry, contact and credential endpoints.
 - A honeypot field silently discards automated submissions.
 - Errors never return stack traces or internal identifiers.
