@@ -26,18 +26,6 @@ const phone = z
   .max(40)
   .regex(PHONE_REGEX, "Invalid phone number");
 
-// JSON sends a real boolean; multipart/form-data sends strings such as
-// "true" or "on". Normalise both while still requiring an affirmative value.
-function toBooleanFlag(value) {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    if (["true", "on", "1", "yes"].includes(normalized)) return true;
-    if (["false", "off", "0", "no", ""].includes(normalized)) return false;
-  }
-  return value;
-}
-
 export const enquirySchema = z.object({
   propertyType: z.enum(PROPERTY_TYPES),
   address: z.string().trim().min(3).max(200),
@@ -62,7 +50,7 @@ export const enquirySchema = z.object({
   email,
   phone,
   contactMethod: z.enum(CONTACT_METHODS).optional(),
-  privacyAccepted: z.preprocess(toBooleanFlag, z.literal(true)),
+  privacyAccepted: z.literal(true),
 
   language: z.enum(LANGUAGES),
   honeypot: z.string().max(200).optional(),

@@ -1,8 +1,6 @@
 import mongoose from "mongoose";
-import { Readable } from "node:stream";
 import { PROPERTY_TYPES, STATUSES } from "../lib/constants.js";
 import { asyncHandler, fail, ok } from "../lib/http.js";
-import { getStorageDriver, storage } from "../lib/storage/index.js";
 import Enquiry from "../models/Enquiry.js";
 
 const DEFAULT_LIMIT = 20;
@@ -18,28 +16,17 @@ function toListItem(doc) {
     firstName: doc.firstName,
     lastName: doc.lastName,
     email: doc.email,
-    imageCount: doc.images?.length ?? 0,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
 }
 
 function toDetail(doc) {
-  const { _id, __v, images, ...rest } = doc;
+  const { _id, __v, ...rest } = doc;
+  delete rest.images;
   return {
     id: _id.toString(),
     ...rest,
-    // The storage key is deliberately never exposed to the client; admins must
-    // fetch bytes through the authenticated image endpoint using the image id.
-    images: (images ?? []).map((image) => ({
-      id: image._id?.toString() ?? image._id,
-      provider: image.provider,
-      format: image.format,
-      size: image.size,
-      originalName: image.originalName,
-      width: image.width,
-      height: image.height,
-    })),
   };
 }
 
@@ -233,7 +220,6 @@ const CSV_COLUMNS = [
   ["Phone", "phone"],
   ["Contact method", "contactMethod"],
   ["Language", "language"],
-  ["Photographs", "images"],
   ["Submitted", "createdAt"],
   ["Last updated", "updatedAt"],
 ];
@@ -263,7 +249,6 @@ export const exportInquiries = asyncHandler(async (req, res) => {
   for (const doc of docs) {
     lines.push(
       CSV_COLUMNS.map(([, key]) => {
-        if (key === "images") return csvCell(doc.images?.length ?? 0);
         return csvCell(doc[key]);
       }).join(","),
     );
@@ -417,34 +402,8 @@ export const deleteInquiry = asyncHandler(async (req, res) => {
   }
 
   if (req.query.hard === "true") {
-    const doc = await Enquiry.findById(req.params.id).lean();
+    const doc = await Enquiry.findByIdAndDelete(req.params.id).lean();
     if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
-
-    await Enquiry.findByIdAndDelete(req.params.id);
-
-    // Best-effort removal of the private files; a storage hiccup must not fail
-    // the admin request.
-    const images = Array.isArray(doc.images) ? doc.images : [];
-    const results = await Promise.allSettled(
-      images.map(async (image) => {
-        const imageStorage = image.provider
-          ? getStorageDriver(image.provider)
-          : storage;
-        if (!imageStorage) {
-          throw new Error(`Unknown image storage provider "${image.provider}".`);
-        }
-        await imageStorage.remove(image.key);
-      }),
-    );
-    results.forEach((result, index) => {
-      if (result.status === "rejected") {
-        console.error(
-          "[storage] failed to delete image",
-          images[index]?.key,
-          result.reason?.message ?? result.reason,
-        );
-      }
-    });
 
     return ok(res, { id: req.params.id, deleted: true });
   }
@@ -458,106 +417,4 @@ export const deleteInquiry = asyncHandler(async (req, res) => {
     "INVALID_DELETE_MODE",
     "Soft delete is no longer supported. Set a status instead, or delete permanently with ?hard=true.",
   );
-});
-
-export const getInquiryImage = asyncHandler(async (req, res) => {
-  const { id, imageId } = req.params;
-
-  if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(imageId)) {
-    return fail(res, 404, "NOT_FOUND", "Image not found.");
-  }
-
-  const doc = await Enquiry.findById(id).lean();
-  if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
-
-  const image = (doc.images ?? []).find(
-    (item) => item._id && item._id.toString() === imageId,
-  );
-  if (!image) return fail(res, 404, "NOT_FOUND", "Image not found.");
-  const imageStorage = image.provider
-    ? getStorageDriver(image.provider)
-    : storage;
-  if (!imageStorage) {
-    console.error("[storage] unknown image provider", image.provider);
-    return fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
-  }
-
-  res.setHeader("Cache-Control", "private, no-store");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-
-  // Proxy private assets so the browser only needs to authenticate against the
-  // API origin; remote storage never receives a public browser request.
-  if (
-    imageStorage.name === "cloudinary" &&
-    typeof imageStorage.signedUrl === "function"
-  ) {
-    const url = imageStorage.signedUrl(image.key, {
-      expiresInSeconds: 60,
-      format: image.format,
-    });
-    let remote;
-    try {
-      remote = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    } catch (error) {
-      console.error("[storage] private image fetch failed", error.name);
-      return fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
-    }
-
-    if (!remote.ok || !remote.body) {
-      console.error(
-        "[storage] private image fetch failed",
-        `upstream status ${remote.status}`,
-      );
-      return fail(
-        res,
-        remote.status === 404 ? 404 : 502,
-        remote.status === 404 ? "NOT_FOUND" : "IMAGE_UNAVAILABLE",
-        remote.status === 404 ? "Image not found." : "The image could not be read.",
-      );
-    }
-
-    const contentType = remote.headers.get("content-type")?.split(";")[0];
-    if (!contentType?.startsWith("image/")) {
-      console.error("[storage] private image fetch returned a non-image response");
-      return fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
-    }
-
-    res.setHeader("Content-Type", contentType);
-    const contentLength = remote.headers.get("content-length");
-    if (contentLength && /^\d+$/.test(contentLength)) {
-      res.setHeader("Content-Length", contentLength);
-    }
-
-    const stream = Readable.fromWeb(remote.body);
-    stream.on("error", (error) => {
-      if (res.headersSent) {
-        res.destroy(error);
-        return;
-      }
-      fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
-    });
-    return stream.pipe(res);
-  }
-
-  let opened;
-  try {
-    opened = await imageStorage.open(image.key, image);
-  } catch (error) {
-    if (error?.code === "ENOENT") {
-      return fail(res, 404, "NOT_FOUND", "Image not found.");
-    }
-    throw error;
-  }
-
-  res.setHeader("Content-Type", opened.contentType);
-
-  opened.stream.on("error", (error) => {
-    if (res.headersSent) {
-      res.destroy(error);
-      return;
-    }
-    fail(res, 500, "SERVER_ERROR", "The image could not be read.");
-  });
-
-  opened.stream.pipe(res);
 });

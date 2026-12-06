@@ -4,7 +4,6 @@ import {
   deleteInquiry,
   exportInquiries,
   getInquiry,
-  getInquiryImage,
   getStats,
   listInquiries,
   updateInquiry,
@@ -26,7 +25,6 @@ router.use(requireAdmin);
 router.get("/stats", getStats);
 router.get("/inquiries/export", exportInquiries);
 router.get("/inquiries", listInquiries);
-router.get("/inquiries/:id/images/:imageId", getInquiryImage);
 router.get("/inquiries/:id", getInquiry);
 router.patch("/inquiries/:id/status", validateBody(statusUpdateSchema), updateStatus);
 router.post("/inquiries/:id/notes", validateBody(noteCreateSchema), addNote);

@@ -41,21 +41,6 @@ const statusHistorySchema = new mongoose.Schema(
   { _id: false },
 );
 
-// Storage reference + metadata for an uploaded enquiry image. Binary data is
-// never stored in MongoDB; only the private storage key is kept server-side.
-const imageSchema = new mongoose.Schema(
-  {
-    provider: { type: String, required: true },
-    key: { type: String, required: true },
-    format: { type: String, required: true },
-    size: { type: Number, required: true },
-    originalName: { type: String, trim: true, maxlength: 260 },
-    width: { type: Number },
-    height: { type: Number },
-  },
-  { _id: true },
-);
-
 const enquirySchema = new mongoose.Schema(
   {
     reference: { type: String, required: true, unique: true },
@@ -112,7 +97,6 @@ const enquirySchema = new mongoose.Schema(
     },
     notes: { type: [noteSchema], default: [] },
     statusHistory: { type: [statusHistorySchema], default: [] },
-    images: { type: [imageSchema], default: [] },
   },
   { timestamps: true },
 );
