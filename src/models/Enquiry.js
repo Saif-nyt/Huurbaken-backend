@@ -9,9 +9,9 @@ import {
   TIMEFRAMES,
 } from "../lib/constants.js";
 
-// A note doubles as an activity entry. `kind: "status"` marks a system-written
-// status transition so the admin timeline can render it differently from a
-// human note, without needing a second collection.
+// Internal notes are visible only through authenticated admin endpoints. The
+// legacy `kind: "status"` entries remain readable but new transitions are
+// recorded in `statusHistory` below.
 const noteSchema = new mongoose.Schema(
   {
     text: { type: String, required: true, trim: true, maxlength: 1000 },
@@ -20,7 +20,22 @@ const noteSchema = new mongoose.Schema(
       enum: ["note", "status"],
       default: "note",
     },
+    authorId: { type: String, trim: true, maxlength: 200 },
     authorEmail: { type: String, trim: true, maxlength: 200 },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
+// Immutable audit trail for every status transition. `previousStatus` is a
+// string because a one-off legacy migration records the old vocabulary too.
+const statusHistorySchema = new mongoose.Schema(
+  {
+    previousStatus: { type: String, required: true, trim: true, maxlength: 40 },
+    newStatus: { type: String, required: true, enum: STATUSES },
+    changedBy: { type: String, required: true, trim: true, maxlength: 200 },
+    changedByEmail: { type: String, trim: true, maxlength: 200 },
+    note: { type: String, trim: true, maxlength: 1000 },
     createdAt: { type: Date, default: Date.now },
   },
   { _id: false },
@@ -96,6 +111,7 @@ const enquirySchema = new mongoose.Schema(
       index: true,
     },
     notes: { type: [noteSchema], default: [] },
+    statusHistory: { type: [statusHistorySchema], default: [] },
     images: { type: [imageSchema], default: [] },
   },
   { timestamps: true },

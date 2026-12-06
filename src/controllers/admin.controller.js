@@ -46,6 +46,117 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function parseDay(value, endOfDay) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const date = new Date(
+    `${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`,
+  );
+  if (Number.isNaN(date.getTime())) return null;
+  // Reject impossible calendar dates such as 2026-02-31.
+  if (date.toISOString().slice(0, 10) !== value) return null;
+  return date;
+}
+
+const SUBMISSION_RANGES = {
+  last_7_days: 7,
+  last_30_days: 30,
+  last_90_days: 90,
+};
+
+/** Start of a preset submission window, or null when the value is unknown. */
+function presetStart(value, now) {
+  if (value === "this_year") {
+    return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  }
+  const days = SUBMISSION_RANGES[value];
+  if (!days) return null;
+  return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+}
+
+// Builds the shared list/export filter and returns a browsable error instead of
+// silently ignoring malformed filters.
+function buildInquiryFilter(query) {
+  const filter = {};
+
+  if (query.status !== undefined && query.status !== "") {
+    if (!STATUSES.includes(query.status)) {
+      return { error: "Unknown enquiry status filter." };
+    }
+    filter.status = query.status;
+  }
+
+  if (query.propertyType !== undefined && query.propertyType !== "") {
+    if (!PROPERTY_TYPES.includes(query.propertyType)) {
+      return { error: "Unknown property type filter." };
+    }
+    filter.propertyType = query.propertyType;
+  }
+
+  if (query.q !== undefined) {
+    if (typeof query.q !== "string" || query.q.length > 200) {
+      return { error: "Search query is too long." };
+    }
+    if (query.q.trim()) {
+      const pattern = new RegExp(escapeRegex(query.q.trim()), "i");
+      filter.$or = [
+        { reference: pattern },
+        { firstName: pattern },
+        { lastName: pattern },
+        { email: pattern },
+        { city: pattern },
+        { address: pattern },
+      ];
+    }
+  }
+
+  const hasFrom = query.dateFrom !== undefined && query.dateFrom !== "";
+  const hasTo = query.dateTo !== undefined && query.dateTo !== "";
+  const dateFrom = hasFrom ? parseDay(query.dateFrom, false) : null;
+  const dateTo = hasTo ? parseDay(query.dateTo, true) : null;
+
+  if (hasFrom && !dateFrom) {
+    return { error: "Invalid from date. Use YYYY-MM-DD." };
+  }
+  if (hasTo && !dateTo) {
+    return { error: "Invalid to date. Use YYYY-MM-DD." };
+  }
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    return { error: "The from date must be on or before the to date." };
+  }
+
+  // Convenience preset that the list UI shows as a single "Submitted" choice.
+  const hasPreset = query.submitted !== undefined && query.submitted !== "";
+  const presetFrom = hasPreset
+    ? presetStart(query.submitted, new Date())
+    : null;
+  if (hasPreset && !presetFrom) {
+    return { error: "Unknown submission date filter." };
+  }
+
+  const lowerBound = [dateFrom, presetFrom]
+    .filter(Boolean)
+    .sort((a, b) => b - a)[0];
+
+  if (lowerBound || dateTo) {
+    filter.createdAt = {};
+    if (lowerBound) filter.createdAt.$gte = lowerBound;
+    if (dateTo) filter.createdAt.$lte = dateTo;
+  }
+
+  return { filter };
+}
+
+// Better Auth exposes the user id as `id`; the fallback keeps old sessions
+// usable without ever trusting a client-provided actor.
+function adminActor(admin) {
+  return {
+    id: String(admin?.id ?? admin?._id ?? admin?.email ?? "admin"),
+    email: admin?.email,
+  };
+}
+
 export const getStats = asyncHandler(async (_req, res) => {
   const [byStatus, total, recent] = await Promise.all([
     Enquiry.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
@@ -67,23 +178,12 @@ export const listInquiries = asyncHandler(async (req, res) => {
     50,
     Math.max(1, Number.parseInt(req.query.limit, 10) || DEFAULT_LIMIT),
   );
-  const { status, propertyType, q, sort } = req.query;
-
-  const filter = {};
-  if (STATUSES.includes(status)) filter.status = status;
-  if (PROPERTY_TYPES.includes(propertyType)) filter.propertyType = propertyType;
-
-  if (typeof q === "string" && q.trim()) {
-    const pattern = new RegExp(escapeRegex(q.trim()), "i");
-    filter.$or = [
-      { reference: pattern },
-      { firstName: pattern },
-      { lastName: pattern },
-      { email: pattern },
-      { city: pattern },
-      { address: pattern },
-    ];
+  const { sort } = req.query;
+  const built = buildInquiryFilter(req.query);
+  if (built.error) {
+    return fail(res, 400, "INVALID_FILTER", built.error);
   }
+  const filter = built.filter;
 
   const sortOrder = sort === "oldest" ? 1 : -1;
 
@@ -151,23 +251,12 @@ function csvCell(value) {
 // Streams a UTF-8 CSV of every enquiry (respecting the same filters as the
 // list view). BOM keeps Excel happy with German umlauts.
 export const exportInquiries = asyncHandler(async (req, res) => {
-  const { status, propertyType, q } = req.query;
-  const filter = {};
-  if (STATUSES.includes(status)) filter.status = status;
-  if (PROPERTY_TYPES.includes(propertyType)) filter.propertyType = propertyType;
-  if (typeof q === "string" && q.trim()) {
-    const pattern = new RegExp(escapeRegex(q.trim()), "i");
-    filter.$or = [
-      { reference: pattern },
-      { firstName: pattern },
-      { lastName: pattern },
-      { email: pattern },
-      { city: pattern },
-      { address: pattern },
-    ];
+  const built = buildInquiryFilter(req.query);
+  if (built.error) {
+    return fail(res, 400, "INVALID_FILTER", built.error);
   }
 
-  const docs = await Enquiry.find(filter).sort({ createdAt: -1 }).lean();
+  const docs = await Enquiry.find(built.filter).sort({ createdAt: -1 }).lean();
 
   const lines = [CSV_COLUMNS.map(([label]) => csvCell(label)).join(",")];
   for (const doc of docs) {
@@ -205,8 +294,9 @@ export const updateInquiry = asyncHandler(async (req, res) => {
   }
 
   const data = req.validated;
+  const actor = adminActor(req.admin);
   const set = {};
-  for (const key of ["firstName", "lastName", "email", "phone", "status"]) {
+  for (const key of ["firstName", "lastName", "email", "phone"]) {
     if (data[key] !== undefined) set[key] = data[key];
   }
 
@@ -217,7 +307,8 @@ export const updateInquiry = asyncHandler(async (req, res) => {
       notes: {
         text: data.note,
         kind: "note",
-        authorEmail: req.admin?.email,
+        authorId: actor.id,
+        authorEmail: actor.email,
         createdAt: new Date(),
       },
     };
@@ -243,33 +334,80 @@ export const updateStatus = asyncHandler(async (req, res) => {
   }
 
   const { status, note } = req.validated;
-  const doc = await Enquiry.findById(req.params.id);
+  const actor = adminActor(req.admin);
+
+  // Compare-and-set on the previous status, retrying once on a concurrent
+  // change. Status + history + audit metadata are written in one atomic
+  // MongoDB update, so a failed write can never leave half a transition.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const current = await Enquiry.findOne({ _id: req.params.id, status: { $ne: status } }).lean();
+    if (!current) {
+      const exists = await Enquiry.findById(req.params.id).lean();
+      if (!exists) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
+      return fail(
+        res,
+        422,
+        "STATUS_UNCHANGED",
+        "The enquiry already has this status.",
+      );
+    }
+
+    const changedAt = new Date();
+    const updated = await Enquiry.findOneAndUpdate(
+      { _id: current._id, status: current.status },
+      {
+        $set: { status, updatedAt: changedAt },
+        $push: {
+          statusHistory: {
+            previousStatus: current.status,
+            newStatus: status,
+            changedBy: actor.id,
+            changedByEmail: actor.email,
+            ...(note ? { note } : {}),
+            createdAt: changedAt,
+          },
+        },
+      },
+      { new: true, runValidators: true },
+    ).lean();
+
+    if (updated) {
+      return ok(res, { inquiry: toDetail(updated) });
+    }
+  }
+
+  return fail(
+    res,
+    409,
+    "CONFLICT",
+    "The enquiry changed while saving. Reload and try again.",
+  );
+});
+
+export const addNote = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
+  }
+
+  const actor = adminActor(req.admin);
+  const doc = await Enquiry.findOneAndUpdate(
+    { _id: req.params.id },
+    {
+      $push: {
+        notes: {
+          text: req.validated.text,
+          kind: "note",
+          authorId: actor.id,
+          authorEmail: actor.email,
+          createdAt: new Date(),
+        },
+      },
+    },
+    { new: true, runValidators: true },
+  ).lean();
+
   if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
-
-  const previous = doc.status;
-  doc.status = status;
-
-  if (previous !== status) {
-    doc.notes.push({
-      text: `Status changed: ${previous} → ${status}`,
-      kind: "status",
-      authorEmail: req.admin?.email,
-      createdAt: new Date(),
-    });
-  }
-
-  if (note) {
-    doc.notes.push({
-      text: note,
-      kind: "note",
-      authorEmail: req.admin?.email,
-      createdAt: new Date(),
-    });
-  }
-
-  await doc.save();
-
-  return ok(res, { inquiry: toDetail(doc.toObject()) });
+  return ok(res, { inquiry: toDetail(doc) }, 201);
 });
 
 export const deleteInquiry = asyncHandler(async (req, res) => {
@@ -302,15 +440,15 @@ export const deleteInquiry = asyncHandler(async (req, res) => {
     return ok(res, { id: req.params.id, deleted: true });
   }
 
-  const doc = await Enquiry.findByIdAndUpdate(
-    req.params.id,
-    { $set: { status: "archived" } },
-    { new: true },
-  ).lean();
-
-  if (!doc) return fail(res, 404, "NOT_FOUND", "Enquiry not found.");
-
-  return ok(res, { id: req.params.id, archived: true });
+  // Soft delete is retired together with the `archived` status: it is outside
+  // the canonical workflow, so writing it would be rejected by the model enum.
+  // Callers must choose an explicit workflow status (On Hold) or a hard delete.
+  return fail(
+    res,
+    400,
+    "INVALID_DELETE_MODE",
+    "Soft delete is no longer supported. Set a status instead, or delete permanently with ?hard=true.",
+  );
 });
 
 export const getInquiryImage = asyncHandler(async (req, res) => {

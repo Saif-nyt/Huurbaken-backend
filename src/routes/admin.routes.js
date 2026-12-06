@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  addNote,
   deleteInquiry,
   exportInquiries,
   getInquiry,
@@ -13,6 +14,7 @@ import { requireAdmin } from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
 import {
   adminUpdateSchema,
+  noteCreateSchema,
   statusUpdateSchema,
 } from "../validators/enquiry.js";
 
@@ -27,6 +29,7 @@ router.get("/inquiries", listInquiries);
 router.get("/inquiries/:id/images/:imageId", getInquiryImage);
 router.get("/inquiries/:id", getInquiry);
 router.patch("/inquiries/:id/status", validateBody(statusUpdateSchema), updateStatus);
+router.post("/inquiries/:id/notes", validateBody(noteCreateSchema), addNote);
 router.patch("/inquiries/:id", validateBody(adminUpdateSchema), updateInquiry);
 router.delete("/inquiries/:id", deleteInquiry);
 

@@ -62,6 +62,7 @@ export function createApp() {
           "GET /api/admin/inquiries/:id",
           "GET /api/admin/inquiries/:id/images/:imageId",
           "PATCH /api/admin/inquiries/:id/status",
+          "POST /api/admin/inquiries/:id/notes",
           "PATCH /api/admin/inquiries/:id",
           "DELETE /api/admin/inquiries/:id",
         ],

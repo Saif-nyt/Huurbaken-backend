@@ -73,13 +73,18 @@ export const statusUpdateSchema = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 
+export const noteCreateSchema = z.object({
+  text: z.string().trim().min(1, "Note cannot be empty").max(1000),
+});
+
+// Status is deliberately excluded: every transition must go through the
+// dedicated status endpoint so it writes an audit-trail entry.
 export const adminUpdateSchema = z
   .object({
     firstName: z.string().trim().min(1).max(80).optional(),
     lastName: z.string().trim().min(1).max(80).optional(),
     email: email.optional(),
     phone: phone.optional(),
-    status: z.enum(STATUSES).optional(),
     note: z.string().trim().max(1000).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {

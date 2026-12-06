@@ -38,16 +38,31 @@ export const TIMEFRAMES = [
 
 export const CONTACT_METHODS = ["email", "phone", "both"];
 
+// Canonical acquisition workflow. These exact values are persisted in MongoDB
+// and used by the API, filters and dashboard. Legacy values (`viewing_scheduled`,
+// `archived`, `offer`, `underreview`) were mapped once by
+// `npm run migrate:statuses`; `archived` must never be written again, because the
+// status field is enum-validated and would silently fail to persist.
 export const STATUSES = [
   "new",
   "under_review",
   "contacted",
-  "viewing_scheduled",
   "offer_prepared",
   "negotiation",
   "purchased",
   "rejected",
-  "archived",
+  "on_hold",
 ];
+
+export const STATUS_LABELS = {
+  new: "New",
+  under_review: "Under Review",
+  contacted: "Contacted",
+  offer_prepared: "Offer Prepared",
+  negotiation: "Negotiation",
+  purchased: "Purchased",
+  rejected: "Rejected",
+  on_hold: "On Hold",
+};
 
 export const LANGUAGES = ["de", "en"];
