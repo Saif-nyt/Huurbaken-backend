@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { Readable } from "node:stream";
 import { PROPERTY_TYPES, STATUSES } from "../lib/constants.js";
 import { asyncHandler, fail, ok } from "../lib/http.js";
-import { storage } from "../lib/storage/index.js";
+import { getStorageDriver, storage } from "../lib/storage/index.js";
 import Enquiry from "../models/Enquiry.js";
 
 const DEFAULT_LIMIT = 20;
@@ -426,7 +426,15 @@ export const deleteInquiry = asyncHandler(async (req, res) => {
     // the admin request.
     const images = Array.isArray(doc.images) ? doc.images : [];
     const results = await Promise.allSettled(
-      images.map((image) => storage.remove(image.key)),
+      images.map(async (image) => {
+        const imageStorage = image.provider
+          ? getStorageDriver(image.provider)
+          : storage;
+        if (!imageStorage) {
+          throw new Error(`Unknown image storage provider "${image.provider}".`);
+        }
+        await imageStorage.remove(image.key);
+      }),
     );
     results.forEach((result, index) => {
       if (result.status === "rejected") {
@@ -466,14 +474,24 @@ export const getInquiryImage = asyncHandler(async (req, res) => {
     (item) => item._id && item._id.toString() === imageId,
   );
   if (!image) return fail(res, 404, "NOT_FOUND", "Image not found.");
+  const imageStorage = image.provider
+    ? getStorageDriver(image.provider)
+    : storage;
+  if (!imageStorage) {
+    console.error("[storage] unknown image provider", image.provider);
+    return fail(res, 502, "IMAGE_UNAVAILABLE", "The image could not be read.");
+  }
 
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
 
   // Proxy private assets so the browser only needs to authenticate against the
   // API origin; remote storage never receives a public browser request.
-  if (storage.driver === "cloudinary" && typeof storage.signedUrl === "function") {
-    const url = storage.signedUrl(image.key, {
+  if (
+    imageStorage.name === "cloudinary" &&
+    typeof imageStorage.signedUrl === "function"
+  ) {
+    const url = imageStorage.signedUrl(image.key, {
       expiresInSeconds: 60,
       format: image.format,
     });
@@ -523,7 +541,7 @@ export const getInquiryImage = asyncHandler(async (req, res) => {
 
   let opened;
   try {
-    opened = await storage.open(image.key, image);
+    opened = await imageStorage.open(image.key, image);
   } catch (error) {
     if (error?.code === "ENOENT") {
       return fail(res, 404, "NOT_FOUND", "Image not found.");

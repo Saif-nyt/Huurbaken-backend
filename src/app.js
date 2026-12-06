@@ -5,9 +5,10 @@ let appPromise;
 const app = express();
 
 async function getApp() {
+  await connectDatabase();
+
   if (!appPromise) {
     appPromise = (async () => {
-      await connectDatabase();
       const { createApp } = await import("./app-factory.js");
       return createApp();
     })().catch((error) => {

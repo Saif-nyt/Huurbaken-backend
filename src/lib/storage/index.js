@@ -7,7 +7,14 @@ const drivers = {
   cloudinary: cloudinaryDriver,
 };
 
-const driver = drivers[env.storageDriver];
+export function getStorageDriver(provider) {
+  if (typeof provider !== "string" || !Object.hasOwn(drivers, provider)) {
+    return null;
+  }
+  return drivers[provider];
+}
+
+const driver = getStorageDriver(env.storageDriver);
 
 if (!driver) {
   throw new Error(`Unknown STORAGE_DRIVER "${env.storageDriver}".`);

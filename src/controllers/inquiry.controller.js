@@ -1,6 +1,7 @@
 import { asyncHandler, ok } from "../lib/http.js";
 import { generateReference } from "../lib/reference.js";
 import { storage } from "../lib/storage/index.js";
+import { connectDatabase } from "../config/db.js";
 import Enquiry from "../models/Enquiry.js";
 
 export const createInquiry = asyncHandler(async (req, res) => {
@@ -64,6 +65,8 @@ export const createInquiry = asyncHandler(async (req, res) => {
       status: "new",
       images,
     };
+
+    await connectDatabase();
 
     let enquiry = null;
     for (let attempt = 0; attempt < 3 && !enquiry; attempt += 1) {

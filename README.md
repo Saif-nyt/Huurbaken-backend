@@ -69,10 +69,31 @@ a server-side storage key, never the bytes.
   Starting the server with `NODE_ENV=production` and `STORAGE_DRIVER=local`
   **aborts startup** — production must use a remote driver.
 - `STORAGE_DRIVER=cloudinary` uploads each image as a Cloudinary **private**
-  resource (`type: "private"`). Reads are proxied as 302 redirects to a
-  short-lived (~60s) signed URL. Requires `CLOUDINARY_CLOUD_NAME`,
+  resource (`type: "private"`). Reads are proxied through the authenticated
+  admin image endpoint from a short-lived (~60s) signed URL. Requires `CLOUDINARY_CLOUD_NAME`,
   `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`; the server refuses to start
   without them.
+
+### Vercel project settings
+
+Configure these values in the **backend** Vercel project:
+
+- `MONGODB_URI`, `MONGODB_DB`
+- `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`
+- `FRONTEND_URL` set to the deployed frontend origin
+- `STORAGE_DRIVER=cloudinary`
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+
+In the separate **frontend** Vercel project, set `NEXT_PUBLIC_API_URL` to the
+backend origin and `NEXT_PUBLIC_SITE_URL` to the frontend origin. The public API
+URL is embedded when the frontend is built, so deploy again after changing it.
+Never put Cloudinary or database credentials in the frontend project.
+
+Local-storage image references are not portable: they point to files in the
+local backend's `storage/private/` directory. They must be uploaded to the
+configured cloud provider and their MongoDB references updated before those
+images can be served by production. Do not copy local enquiry records into a
+production database as part of image migration.
 
 ## Create the first administrator
 
@@ -122,11 +143,12 @@ discarded. The response returns only the public `reference`:
 It accepts either `application/json` (no images) or `multipart/form-data` with
 up to **5** files under the field name **`images`**. Each file must be a real
 JPEG, PNG or WebP (verified from magic bytes, not the filename or declared
-mimetype), at most **10 MB**, and the text fields are validated exactly as in
-the JSON flow (with `privacyAccepted` sent as `"true"` or `"on"`). Invalid
-fields or files are rejected with `422`/`413` before anything is stored. If the
-honeypot is filled the request still returns `201` with a reference, but no
-enquiry and no files are kept.
+mimetype), at most **4 MB**, with a **4 MB total image limit** to stay below
+Vercel's request-body ceiling. The text fields are validated exactly as in the
+JSON flow (with `privacyAccepted` sent as `"true"` or `"on"`). Invalid fields or
+files are rejected with `422`/`413` before anything is stored. If the honeypot
+is filled the request still returns `201` with a reference, but no enquiry and
+no files are kept.
 
 ### Admin (require an authenticated `admin` session)
 
@@ -159,7 +181,7 @@ name and date fields. Better Auth manages the `user`, `session`, `account` and
 - Zod validation + explicit field whitelisting prevent mass assignment.
 - Helmet, CORS (single trusted origin, credentials), JSON body size limit.
 - Uploads are content-sniffed (`file-type`) and restricted to JPEG/PNG/WebP,
-  ≤10 MB, ≤5 files; filenames and declared mimetypes are ignored.
+  ≤4 MB/file, ≤4 MB total, ≤5 files; filenames and declared mimetypes are ignored.
 - Stored images are private: they are only readable through the admin-only
   delivery endpoint (local stream with `Cache-Control: private, no-store`, or a
   short-lived signed Cloudinary URL). Storage keys never leave the server.
