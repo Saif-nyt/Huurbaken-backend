@@ -64,6 +64,15 @@ npm run seed:admin
 The script signs the user up with Better Auth and sets `role = "admin"`. It is
 idempotent: running it again promotes the existing account.
 
+To change the administrator password, set a new `ADMIN_PASSWORD` and run:
+
+```bash
+ADMIN_RESET=1 npm run seed:admin
+```
+
+This deletes the existing user and related sessions/accounts, then recreates it
+with the new password.
+
 ## API
 
 All responses use `{ "data": ... }` on success and
