@@ -65,4 +65,4 @@ export const STATUS_LABELS = {
   on_hold: "On Hold",
 };
 
-export const LANGUAGES = ["de", "en"];
+export const LANGUAGES = ["nl", "en", "de"];

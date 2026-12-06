@@ -13,7 +13,7 @@ const contactMessageSchema = new mongoose.Schema(
     },
     subject: { type: String, trim: true, maxlength: 200 },
     message: { type: String, required: true, trim: true, maxlength: 3000 },
-    language: { type: String, enum: LANGUAGES, default: "de" },
+    language: { type: String, enum: LANGUAGES, default: "nl" },
   },
   { timestamps: true },
 );

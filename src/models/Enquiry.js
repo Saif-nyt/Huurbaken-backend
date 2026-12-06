@@ -87,7 +87,7 @@ const enquirySchema = new mongoose.Schema(
     contactMethod: { type: String, enum: CONTACT_METHODS },
     privacyAccepted: { type: Boolean, required: true },
 
-    language: { type: String, required: true, enum: LANGUAGES, default: "de" },
+    language: { type: String, required: true, enum: LANGUAGES, default: "nl" },
     status: {
       type: String,
       required: true,
