@@ -54,7 +54,12 @@ export function createApp() {
       health: "/api/health",
       endpoints: {
         health: "GET /api/health",
-        public: ["POST /api/inquiries", "POST /api/contact"],
+        public: [
+          "POST /api/inquiries",
+          "GET /api/inquiries/current",
+          "DELETE /api/inquiries/current",
+          "POST /api/contact",
+        ],
         auth: "ALL /api/auth/*",
         admin: [
           "GET /api/admin/stats",

@@ -63,6 +63,10 @@ Configure these values in the **backend** Vercel project:
 In the separate **frontend** Vercel project, set `NEXT_PUBLIC_API_URL` to the
 backend origin and `NEXT_PUBLIC_SITE_URL` to the frontend origin. The public API
 URL is embedded when the frontend is built, so deploy again after changing it.
+Public enquiry browser requests use same-origin Next.js route handlers, which
+relay the request to this API and keep the access cookie on the frontend host.
+This avoids reliance on third-party cookies between separately deployed
+frontend and API origins. No additional environment variables are required.
 
 ## Create the first administrator
 
@@ -98,6 +102,8 @@ Better Auth session cookies.
 | `GET`  | `/`              | API index (name, version, endpoint list)       |
 | `GET`  | `/api/health`    | Service + database status                      |
 | `POST` | `/api/inquiries` | Create a property enquiry (rate limited, honeypot) |
+| `GET`  | `/api/inquiries/current` | Retrieve the enquiry associated with the browser's access cookie |
+| `DELETE` | `/api/inquiries/current` | Revoke browser access to the current enquiry |
 | `POST` | `/api/contact`   | General contact message (rate limited)         |
 | `*`    | `/api/auth/*`    | Better Auth (sign-in, session, sign-out)       |
 
@@ -144,6 +150,12 @@ name and date fields. Better Auth manages the `user`, `session`, `account` and
 - Helmet, CORS (single trusted origin, credentials), JSON body size limit.
 - The public enquiry endpoint accepts JSON only; there are no file-upload or
   image-delivery endpoints.
+- A random 256-bit enquiry access token is stored only as a SHA-256 hash in the
+  enquiry record. The frontend proxy stores the token in an `HttpOnly`,
+  `Secure` production cookie for 180 days and forwards it only to the API.
+  Retrieval returns only confirmation fields, never contact details, internal
+  notes or status history. Clearing the confirmation revokes the token. No
+  public lookup by reference is provided.
 - Rate limiting on enquiry, contact and credential endpoints.
 - A honeypot field silently discards automated submissions.
 - Errors never return stack traces or internal identifiers.

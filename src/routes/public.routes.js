@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { createContactMessage } from "../controllers/contact.controller.js";
-import { createInquiry } from "../controllers/inquiry.controller.js";
+import {
+  clearCurrentInquiry,
+  createInquiry,
+  getCurrentInquiry,
+} from "../controllers/inquiry.controller.js";
 import {
   contactLimiter,
   inquiryLimiter,
@@ -10,6 +14,9 @@ import { contactSchema } from "../validators/contact.js";
 import { enquirySchema } from "../validators/enquiry.js";
 
 const router = Router();
+
+router.get("/inquiries/current", getCurrentInquiry);
+router.delete("/inquiries/current", clearCurrentInquiry);
 
 router.post(
   "/inquiries",

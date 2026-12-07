@@ -44,6 +44,13 @@ const statusHistorySchema = new mongoose.Schema(
 const enquirySchema = new mongoose.Schema(
   {
     reference: { type: String, required: true, unique: true },
+    submissionAccessTokenHash: {
+      type: String,
+      unique: true,
+      sparse: true,
+      select: false,
+    },
+    submissionAccessTokenExpiresAt: { type: Date, select: false },
     propertyType: {
       type: String,
       required: true,
